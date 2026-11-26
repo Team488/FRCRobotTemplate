@@ -5,6 +5,8 @@ import javax.inject.Singleton;
 import dagger.Binds;
 import dagger.Module;
 
+import xbot.common.subsystems.pose.SimulatedPositionSupplier;
+
 import competition.simulation.BaseSimulator;
 import competition.simulation.MapleSimulator;
 
@@ -14,4 +16,8 @@ public abstract class MapleSimulatorModule {
     @Binds
     @Singleton
     public abstract BaseSimulator getSimulator(MapleSimulator impl);
+
+    @Binds
+    @Singleton
+    public abstract SimulatedPositionSupplier getSimulatedPositionSupplier(BaseSimulator impl);
 }

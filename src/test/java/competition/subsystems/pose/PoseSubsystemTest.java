@@ -5,11 +5,14 @@ import org.junit.jupiter.api.Test;
 
 import org.wpilib.math.geometry.Pose2d;
 import org.wpilib.math.geometry.Rotation2d;
+import org.wpilib.math.geometry.Translation2d;
 import org.wpilib.math.kinematics.SwerveModulePosition;
 
 import competition.BaseCompetitionTest;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 public class PoseSubsystemTest extends BaseCompetitionTest {
 
@@ -46,6 +49,36 @@ public class PoseSubsystemTest extends BaseCompetitionTest {
 
         assertEquals(2.0, pose.getCurrentPose2d().getX(), EPSILON);
         assertEquals(4.0, pose.getCurrentPose2d().getY(), EPSILON);
+    }
+
+    @Test
+    public void robotPoseFollowsVisionFusedUntilOdometryIsPreferred() {
+        pose.setCurrentPoseInMeters(new Pose2d(1, 1, Rotation2d.ZERO));
+        var visionFused = pose.getPoseEstimators().get(PoseEstimatorId.VISION_FUSED).orElseThrow();
+        visionFused.resetTranslation(new Translation2d(3, 1));
+
+        assertEquals(3.0, pose.getCurrentPose2d().getX(), EPSILON);
+
+        // Preferring odometry snaps wheels-only to the vision estimate, so the pose doesn't jump.
+        pose.setPreferOdometryToVision(true);
+        assertEquals(3.0, pose.getCurrentPose2d().getX(), EPSILON);
+
+        visionFused.resetTranslation(new Translation2d(5, 1));
+        assertEquals(3.0, pose.getCurrentPose2d().getX(), EPSILON);
+
+        pose.setPreferOdometryToVision(false);
+        assertEquals(5.0, pose.getCurrentPose2d().getX(), EPSILON);
+    }
+
+    @Test
+    public void isFacingTargetUsesCurrentHeading() {
+        pose.setCurrentPoseInMeters(new Pose2d(0, 0, Rotation2d.fromDegrees(90)));
+        pose.periodic();
+
+        assertTrue(pose.isFacingTarget(new Translation2d(0, 5)));
+        assertFalse(pose.isFacingTarget(new Translation2d(5, 0)));
+        assertTrue(pose.isFacingTarget(new Translation2d(5, 0), Rotation2d.fromDegrees(90)));
+        assertEquals(0.0, pose.desiredHeadingToTarget(new Translation2d(5, 0)).getDegrees(), EPSILON);
     }
 
     private static SwerveModulePosition[] modulesAt(double meters) {

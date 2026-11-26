@@ -1,10 +1,11 @@
 package competition.subsystems.pose;
 
 /**
- * Identifies each pose estimator in {@link PoseSubsystem}. Add an entry (e.g. VISION_FUSED) and a matching
- * XPoseEstimatorConfig when the robot gains another pose source.
+ * Identifies each pose estimator in {@link PoseSubsystem}.
  */
 public enum PoseEstimatorId {
-    /** Gyro + wheel odometry only. */
-    WHEELS_ONLY
+    /** Gyro + wheel odometry only. Used when vision is disabled or suppressed. */
+    WHEELS_ONLY,
+    /** Gyro + wheel odometry fused with AprilTag vision measurements. */
+    VISION_FUSED
 }

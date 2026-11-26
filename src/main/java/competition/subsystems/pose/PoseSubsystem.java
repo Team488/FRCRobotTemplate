@@ -5,22 +5,23 @@ import java.util.Optional;
 import javax.inject.Inject;
 import javax.inject.Singleton;
 
-import org.wpilib.math.estimator.SwerveDrivePoseEstimator;
 import org.wpilib.math.geometry.Pose2d;
 import org.wpilib.math.geometry.Rotation2d;
-import org.wpilib.math.geometry.Translation2d;
 import org.wpilib.math.kinematics.SwerveModulePosition;
 
 import xbot.common.controls.sensors.XGyro.XGyroFactory;
 import xbot.common.properties.TunableFactory;
 import xbot.common.subsystems.pose.BasePoseSubsystem;
+import xbot.common.subsystems.pose.estimation.OdometryUpdater;
+import xbot.common.subsystems.pose.estimation.XPoseEstimatorConfig;
+import xbot.common.subsystems.pose.estimation.XbotPoseEstimators;
 
 import competition.subsystems.drive.DriveSubsystem;
 
 @Singleton
 public class PoseSubsystem extends BasePoseSubsystem {
 
-    final SwerveDrivePoseEstimator onlyWheelsGyroSwerveOdometry;
+    private final XbotPoseEstimators<PoseEstimatorId> poseEstimators;
     protected Optional<SwerveModulePosition[]> simulatedModulePositions = Optional.empty();
 
     private final DriveSubsystem drive;
@@ -30,7 +31,15 @@ public class PoseSubsystem extends BasePoseSubsystem {
         super(gyroFactory, tf);
         this.drive = drive;
 
-        onlyWheelsGyroSwerveOdometry = initializeSwerveOdometry();
+        var odometry = new OdometryUpdater<>(this::getCurrentHeadingGyroOnly, this::getSwerveModulePositions);
+        // To add vision: add VISION_FUSED to PoseEstimatorId and another config with
+        // .withUpdaters(new AprilTagVisionPoseUpdater<>(aprilTagVisionSubsystem)), then make it the primary.
+        poseEstimators = new XbotPoseEstimators<>(PoseEstimatorId.class, PoseEstimatorId.WHEELS_ONLY, getPrefix(),
+                XPoseEstimatorConfig.swerve(PoseEstimatorId.WHEELS_ONLY, drive.getSwerveDriveKinematics(), odometry).build());
+    }
+
+    public XbotPoseEstimators<PoseEstimatorId> getPoseEstimators() {
+        return poseEstimators;
     }
 
     @Override
@@ -43,18 +52,11 @@ public class PoseSubsystem extends BasePoseSubsystem {
         return drive.getRightTotalDistance();
     }
 
-    private SwerveDrivePoseEstimator initializeSwerveOdometry() {
-        return new SwerveDrivePoseEstimator(drive.getSwerveDriveKinematics(), getCurrentHeading(), getSwerveModulePositions(), new Pose2d());
-    }
-
     @Override
     protected void updateOdometry() {
-        onlyWheelsGyroSwerveOdometry.update(this.getCurrentHeading(), getSwerveModulePositions());
+        poseEstimators.updateAll();
 
-        aKitLog.record("WheelsOnlyEstimate", onlyWheelsGyroSwerveOdometry.getEstimatedPosition());
-
-        Translation2d positionSource = onlyWheelsGyroSwerveOdometry.getEstimatedPosition().getTranslation();
-        Pose2d estimatedPosition = new Pose2d(positionSource, getCurrentHeading());
+        Pose2d estimatedPosition = new Pose2d(poseEstimators.getPrimaryPose().getTranslation(), getCurrentHeading());
         aKitLog.record("RobotPose", estimatedPosition);
 
         totalDistanceX = estimatedPosition.getX();
@@ -81,8 +83,7 @@ public class PoseSubsystem extends BasePoseSubsystem {
     public void setCurrentPosition(double newXPositionMeters, double newYPositionMeters, Rotation2d heading) {
         super.setCurrentPosition(newXPositionMeters, newYPositionMeters);
         super.setCurrentHeading(heading.getDegrees());
-        onlyWheelsGyroSwerveOdometry.resetPosition(heading, getSwerveModulePositions(),
-                new Pose2d(newXPositionMeters, newYPositionMeters, this.getCurrentHeading()));
+        poseEstimators.resetAll(new Pose2d(newXPositionMeters, newYPositionMeters, this.getCurrentHeading()));
     }
 
     public void setCurrentPoseInMeters(Pose2d newPoseInMeters) {

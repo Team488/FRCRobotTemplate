@@ -30,3 +30,6 @@ switch in `competition.Robot`.
   merge to `main` (branch `electrical-snapshots`). Point the electrical web tool
   (Team488/electrical-contract-web) at that folder by adding it to `snapshotSources` in
   `infra/cdk.json`.
+- Design and how-to for the contract, the exporter and the web tool:
+  [docs/plan_Ele_contract.md](docs/plan_Ele_contract.md). The original phased plan is
+  [docs/plan_electrical_web.md](docs/plan_electrical_web.md).

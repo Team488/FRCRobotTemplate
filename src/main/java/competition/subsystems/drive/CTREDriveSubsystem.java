@@ -3,13 +3,17 @@ package competition.subsystems.drive;
 import javax.inject.Inject;
 import javax.inject.Singleton;
 
+import com.ctre.phoenix6.Utils;
 import com.ctre.phoenix6.swerve.SwerveDrivetrain.SwerveDriveState;
 import com.ctre.phoenix6.swerve.SwerveRequest;
 
 import org.wpilib.math.geometry.Pose2d;
 import org.wpilib.math.geometry.Rotation2d;
 import org.wpilib.math.kinematics.ChassisVelocities;
+import org.wpilib.system.Notifier;
+import org.wpilib.system.RobotController;
 
+import xbot.common.command.BaseRobot;
 import xbot.common.command.BaseSubsystem;
 
 import competition.electrical_contract.ctre.Tuner2025.TunerSwerveDrivetrain;
@@ -36,11 +40,35 @@ public class CTREDriveSubsystem extends BaseSubsystem {
     private final SwerveRequest.Idle idle = new SwerveRequest.Idle();
     private final SwerveRequest.SysIdSwerveTranslation characterization = new SwerveRequest.SysIdSwerveTranslation();
 
+    /** Faster than the 20ms robot loop so the simulated PID loops behave more like the real devices. */
+    private static final double SIM_LOOP_PERIOD_SECONDS = 0.004;
+    private Notifier simNotifier;
+    private double lastSimTime;
+
     @Inject
     public CTREDriveSubsystem(XTunerSwerveContract tunerContract) {
         log.info("Creating CTREDriveSubsystem");
         this.tunerContract = tunerContract;
         this.drivetrain = new TunerSwerveDrivetrain(tunerContract.getDrivetrainConstants(), tunerContract.getModules());
+
+        if (BaseRobot.isSimulation()) {
+            startSimThread();
+        }
+    }
+
+    /**
+     * Steps the simulated TalonFX/CANcoder/Pigeon2 devices. Without this the sim devices never move, so the robot can't be
+     * driven in simulation.
+     */
+    private void startSimThread() {
+        lastSimTime = Utils.getCurrentTimeSeconds();
+        simNotifier = new Notifier(() -> {
+            double currentTime = Utils.getCurrentTimeSeconds();
+            double deltaTime = currentTime - lastSimTime;
+            lastSimTime = currentTime;
+            drivetrain.updateSimState(deltaTime, RobotController.getBatteryVoltage());
+        });
+        simNotifier.startPeriodic(SIM_LOOP_PERIOD_SECONDS);
     }
 
     /** The underlying CTRE drivetrain, for anything not wrapped here (telemetry, SysId, sim state). */

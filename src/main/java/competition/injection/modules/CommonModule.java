@@ -27,6 +27,8 @@ import xbot.common.subsystems.pose.BasePoseSubsystem;
 import xbot.common.subsystems.pose.GameField;
 
 import competition.electrical_contract.ElectricalContract;
+import competition.electrical_contract.ctre.Tuner2025;
+import competition.electrical_contract.ctre.XTunerSwerveContract;
 import competition.subsystems.drive.DriveSubsystem;
 import competition.subsystems.pose.PoseSubsystem;
 
@@ -95,6 +97,11 @@ public abstract class CommonModule {
     @Binds
     @Singleton
     public abstract XSwerveDriveElectricalContract getSwerveContract(ElectricalContract impl);
+
+    // CTRE swerve constants (Tuner X output). Change this binding to swap the Tuner set used by CTREDriveSubsystem.
+    @Binds
+    @Singleton
+    public abstract XTunerSwerveContract getTunerSwerveContract(Tuner2025 impl);
 
     @Binds
     @Singleton

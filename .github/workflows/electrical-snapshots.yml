@@ -39,8 +39,6 @@ jobs:
       - uses: gradle/actions/setup-gradle@v5
 
       - name: Export every contract
-        env:
-          ORG_GRADLE_PROJECT_artifactRegistryMavenSecret: ${{ secrets.ARTIFACT_REGISTRY_MAVEN_SECRET }}
         run: ./gradlew electricalReport --args="--all -d out"
 
       - name: Publish to the electrical-snapshots branch

@@ -63,19 +63,22 @@ def deployArtifact = deploy.targets.systemcore.artifacts.frcJava
 // Set this to true to enable desktop support.
 def includeDesktopSupport = false
 
-// Maven central needed for JUnit
+// Dependencies (Maven Central, SeriouslyCommonLib, PathPlanner, ...) come through the xbot-maven
+// Artifact Registry virtual repo. The key comes from artifactRegistryMavenSecret: a gitignored
+// gradle.properties locally, or ORG_GRADLE_PROJECT_artifactRegistryMavenSecret in CI.
 repositories {
-    mavenLocal()maven {
-      url "https://us-west1-maven.pkg.dev/saqib-sandbox/xbot-maven"
-      credentials {
-        username = "_json_key_base64"
-        password = "$artifactRegistryMavenSecret"
-      }
-      authentication {
-        basic(BasicAuthentication)
-      }
+    mavenLocal()
+    maven {
+        name = 'xbotMaven'
+        url = 'https://us-west1-maven.pkg.dev/saqib-sandbox/xbot-maven'
+        credentials {
+            username = '_json_key_base64'
+            password = providers.gradleProperty('artifactRegistryMavenSecret').getOrElse('')
+        }
+        authentication {
+            basic(BasicAuthentication)
+        }
     }
-
 }
 
 // Defining my dependencies. In this case, WPILib (+ friends), and vendor libraries.

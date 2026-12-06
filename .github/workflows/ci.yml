@@ -9,6 +9,7 @@ on:
 env:
   GRADLE_USER_HOME: ${{ github.workspace }}/build/.gradle
   GRADLE_OPTS: "-Xmx3072m"
+  ORG_GRADLE_PROJECT_artifactRegistryMavenSecret: ${{ secrets.ARTIFACT_REGISTRY_MAVEN_SECRET }}
 
 jobs:
   compile:

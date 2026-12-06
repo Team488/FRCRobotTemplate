@@ -172,3 +172,6 @@ simgui.json
 ctre_sim
 # Local developer toggles (e.g. useLocalCommonLib=true)
 local.properties
+
+# Local Gradle properties (holds the Artifact Registry key)
+gradle.properties

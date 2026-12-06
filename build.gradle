@@ -65,18 +65,15 @@ def includeDesktopSupport = false
 
 // Maven central needed for JUnit
 repositories {
-    mavenCentral()
-
-    mavenLocal()
-
-    // SeriouslyCommonLib releases on GitHub (https://github.com/Team488/SeriouslyCommonLib/releases).
-    // Gradle downloads the jar straight from the release; no credentials needed.
-    ivy {
-        name = 'SeriouslyCommonLibReleases'
-        url = 'https://github.com/Team488/SeriouslyCommonLib/releases/download/'
-        patternLayout { artifact '[revision]/[module]-[revision](-[classifier]).[ext]' }
-        metadataSources { artifact() }
-        content { includeGroup 'xbot.common' }
+    mavenLocal()maven {
+      url "https://us-west1-maven.pkg.dev/saqib-sandbox/xbot-maven"
+      credentials {
+        username = "_json_key_base64"
+        password = "$artifactRegistryMavenSecret"
+      }
+      authentication {
+        basic(BasicAuthentication)
+      }
     }
 
 }

@@ -2,8 +2,8 @@
   "source": "competition.electrical_contract.Contract2026",
   "contractName": "Competition",
   "robotName": "Competition",
-  "gitSha": "ad07f8b46ae297aa2f80305edef19c1e2255fc36",
-  "generatedAt": "2026-12-28T18:46:00.278229744Z",
+  "gitSha": "654cf8764f66f70f8f75d23ce3d4decdda767ded",
+  "generatedAt": "2026-12-28T22:47:45.461722419Z",
   "canDevices": [
     {
       "name": "DriveSubsystem/RearRightDrive/Drive",

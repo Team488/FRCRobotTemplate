@@ -1,7 +1,7 @@
 plugins {
     id "java"
     id "application"
-    id "org.wpilib.GradleRIO" version "2027.0.0-alpha-7"
+    id "org.wpilib.GradleRIO" version "2027.1-1.0-beta"
     id 'checkstyle'
     id 'jacoco'
     id 'org.hidetake.ssh' version "2.9.0"
@@ -24,7 +24,7 @@ sourceSets.main.java {
 
 // When in doubt, use the latest version from
 // https://github.com/Team488/SeriouslyCommonLib/releases
-def SeriouslyCommonLibVersion = '20261228.194040'
+def SeriouslyCommonLibVersion = '20261229.001903'
 
 def ROBOT_MAIN_CLASS = "competition.Main"
 
@@ -32,12 +32,15 @@ def ROBOT_MAIN_CLASS = "competition.Main"
 // This is added by GradleRIO's backing project DeployUtils.
 deploy {
     targets {
-        systemcore(getTargetTypeClass('SystemCore')) {
+        systemcore(getTargetTypeClass('Systemcore')) {
             // Team number is loaded either from the .wpilib/wpilib_preferences.json
             // or from command line. If not found an exception will be thrown.
             // You can use getTeamOrDefault(team) instead of getTeamNumber if you
             // want to store a team number in this file.
             team = project.wpilib.getTeamNumber()
+            // Use the default systemcore host name. This must be called after setting team
+            // as happens on the line above
+            useDefaultSystemcoreHostName()
             debug = project.wpilib.getDebugOrDefault(false)
 
             artifacts {
@@ -81,6 +84,15 @@ repositories {
 
 }
 
+// GradleRIO 2027.1-1.0-beta reads the manifest of every compile classpath jar and fails on
+// javax.inject:1 (pulled in by Dagger), which has none. jakarta.inject-api 1.0.x provides the
+// same javax.inject API in a jar with a manifest.
+configurations.configureEach {
+    resolutionStrategy.dependencySubstitution {
+        substitute module('javax.inject:javax.inject') using module('jakarta.inject:jakarta.inject-api:1.0.5')
+    }
+}
+
 // Defining my dependencies. In this case, WPILib (+ friends), and vendor libraries.
 // Also defines JUnit 5.
 dependencies {
@@ -120,7 +132,7 @@ dependencies {
     testAnnotationProcessor 'com.google.dagger:dagger-compiler:2.44.2'
 
     def akitJson = new groovy.json.JsonSlurper().parseText(new File(projectDir.getAbsolutePath() + "/vendordeps/AdvantageKit.json").text)
-    annotationProcessor "org.littletonrobotics.akit:akit-autolog:$akitJson.version"
+    annotationProcessor "org.littletonrobotics.akit:akit-processor:$akitJson.version"
 }
 
 wpi.sim.addGui().defaultEnabled = true

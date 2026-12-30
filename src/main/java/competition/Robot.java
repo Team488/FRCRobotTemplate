@@ -71,8 +71,8 @@ public class Robot extends BaseRobot {
     }
 
     @Override
-    public void simulationInit() {
-        super.simulationInit();
+    public void simulationStart() {
+        super.simulationStart();
 
         // Automatically enables the robot; remove this line of code if you want the robot
         // to start in a disabled state

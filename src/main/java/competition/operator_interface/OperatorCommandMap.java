@@ -1,14 +1,15 @@
 package competition.operator_interface;
 
 import javax.inject.Inject;
-import javax.inject.Provider;
 import javax.inject.Singleton;
 
-import org.littletonrobotics.junction.networktables.LoggedNetworkChooser;
+import com.pathplanner.lib.auto.AutoBuilder;
 
-import org.wpilib.command2.CommandScheduler;
+import org.wpilib.tunable.Tunables;
 
-import xbot.common.subsystems.autonomous.SetAutonomousCommand;
+import xbot.common.subsystems.autonomous.AutonomousCommandSelector;
+
+import competition.auto.pathplanner.ConfigurePathPlannerLib;
 
 @Singleton
 public class OperatorCommandMap {
@@ -34,19 +35,12 @@ public class OperatorCommandMap {
     }
 
     @Inject
-    public void setupAutoCommands(Provider<SetAutonomousCommand> setAutonomousCommandProvider) {
-        var autoChooser = new LoggedNetworkChooser<SetAutonomousCommand>("Auto Chooser");
-        // example code below:
-        // autoChooser.addDefaultOption("default command", defaultCommand);
+    public void setupAutoCommands(ConfigurePathPlannerLib pathPlanner, AutonomousCommandSelector autonomousCommandSelector) {
+        pathPlanner.configure();
 
-        // var moveAcrossField = setAutonomousCommandProvider.get();
-        // moveAcrossField.setAutoCommand(AutoBuilder.buildAuto("yourAuto"));
-        // autoChooser.addOption("Your auto name", moveAcrossField);
+        var autoChooser = AutoBuilder.buildAutoChooser();
 
-        autoChooser.onChange(setAutonomousCommand -> {
-            if (setAutonomousCommand != null) {
-                CommandScheduler.getInstance().schedule(setAutonomousCommand);
-            }
-        });
+        Tunables.publish("Auto Routine", autoChooser);
+        autonomousCommandSelector.setCurrentAutonomousCommandSupplier(autoChooser::getSelected);
     }
 }

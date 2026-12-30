@@ -2,8 +2,8 @@
   "source": "competition.electrical_contract.Contract2023",
   "contractName": "2023",
   "robotName": "2023 Robot",
-  "gitSha": "5eee2c3ba8333ef1ce2e1b8f5183001c818f500d",
-  "generatedAt": "2026-12-29T00:29:39.836135819Z",
+  "gitSha": "6c0a6e832a59e8d51edfaafd39271ef7b8983c92",
+  "generatedAt": "2026-12-30T07:12:08.174615658Z",
   "canDevices": [
     {
       "name": "DriveSubsystem/RearRightDrive/Steering",

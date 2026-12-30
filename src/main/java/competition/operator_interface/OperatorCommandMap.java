@@ -36,6 +36,7 @@ public class OperatorCommandMap {
     @Inject
     public void setupAutoCommands(Provider<SetAutonomousCommand> setAutonomousCommandProvider) {
         var autoChooser = new LoggedNetworkChooser<SetAutonomousCommand>("Auto Chooser");
+        // example code below:
         // autoChooser.addDefaultOption("default command", defaultCommand);
 
         // var moveAcrossField = setAutonomousCommandProvider.get();

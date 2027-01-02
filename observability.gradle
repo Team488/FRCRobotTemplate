@@ -64,11 +64,15 @@ def withBox = { Closure work ->
     }
 }
 
+// The Orange Pi image leaves its user out of the docker group, but gives it passwordless sudo.
+def dockerWithSudo = 'docker() { if [ -w /var/run/docker.sock ]; then command docker "$@"; ' +
+        'else sudo -n docker "$@"; fi; }\n'
+
 // The script goes over stdin, without the carriage returns a Windows checkout would add.
 def onBox = { Session session, String script ->
     def channel = session.openChannel('exec')
     channel.setCommand('sh -es')
-    channel.setInputStream(new ByteArrayInputStream((script.replace('\r', '') + '\n').getBytes('UTF-8')))
+    channel.setInputStream(new ByteArrayInputStream((dockerWithSudo + script.replace('\r', '') + '\n').getBytes('UTF-8')))
     channel.setErrStream(System.err, true)
     def remoteOutput = channel.getInputStream()
     channel.connect()
@@ -184,7 +188,7 @@ tasks.register('deployObservability') {
             }
 
             println onBox(session, """cd ${remoteDir}
-                echo 'GRAFANA_IMAGE=${boxGrafanaImage}' > .env
+                printf '%s\\n' 'GRAFANA_IMAGE=${boxGrafanaImage}' 'OBSERVABILITY_CPUS=${findProperty('observabilityCpus') ?: ''}' > .env
                 docker compose up -d --no-build --pull never 2>&1""")
 
             // Compose doesn't notice edits to mounted files. Dashboards reload by themselves.

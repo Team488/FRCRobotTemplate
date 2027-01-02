@@ -17,11 +17,17 @@ you add `-v`.
 
 ## On the robot's compute box
 
-The box needs no internet once it is set up. One time only, on the box:
+The box is one of the robot's Orange Pi 5s, set up with
+[photon-image-modifier](https://github.com/Team488/photon-image-modifier). That image already has Docker, SSH and
+the `pi` login, so it needs no internet. To check it, run on the box:
 
-- Install Docker Engine 28 or later with the compose plugin, and let your user run `docker` without `sudo`.
-- Enable SSH password login, and set the user and password to match `gradle.properties`.
-- Give it the name `otel.local`, or set the `OtelEndpoint` robot Preference to its address.
+```
+docker compose version
+```
+
+If that fails, install `docker-compose-plugin` while the box has internet. Then set `observabilityHost` in
+`gradle.properties` to that Pi's address or `.local` name, and set the `OtelEndpoint` robot Preference to
+`<that address>:4318`.
 
 Then, from the project root:
 
@@ -33,11 +39,11 @@ Then, from the project root:
 
 Only images and files that differ from what is on the box are copied. A changed image is copied whole.
 
-The box's `observabilityHost`, `observabilityPort`, `observabilityUser`, `observabilityPassword` and
-`observabilityPlatform` (`linux/arm64`; use `linux/amd64` for an x86 box) are set in `gradle.properties`.
-Override one for a single run with `-Pname=value`.
+The box's `observabilityHost`, `observabilityPort`, `observabilityUser`, `observabilityPassword`,
+`observabilityPlatform` and `observabilityCpus` are set in `gradle.properties`. Override one for a single run with
+`-Pname=value`.
 
-The password is checked into git on purpose, so don't reuse one that protects anything else.
+The password is checked into git on purpose. It is the Orange Pi image's default.
 
 ## Dashboards
 

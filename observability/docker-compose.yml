@@ -3,6 +3,8 @@ name: robot-observability
 
 x-defaults: &defaults
   restart: unless-stopped
+  # Any core on a laptop; on the compute box, the ones vision processing isn't using.
+  cpuset: "${OBSERVABILITY_CPUS:-}"
   logging:
     driver: json-file
     options:

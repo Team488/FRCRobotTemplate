@@ -1,0 +1,166 @@
+{
+    "panels": [
+        {
+            "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus"
+            },
+            "fieldConfig": {
+                "defaults": {
+                    "unit": "ms"
+                },
+                "overrides": [
+                    
+                ]
+            },
+            "gridPos": {
+                "h": 8,
+                "w": 12,
+                "x": 0,
+                "y": 0
+            },
+            "id": 1,
+            "targets": [
+                {
+                    "datasource": {
+                        "type": "prometheus",
+                        "uid": "prometheus"
+                    },
+                    "expr": "robot_LoggedRobot_FullCycleMS",
+                    "legendFormat": "full cycle",
+                    "refId": "A"
+                }
+            ],
+            "title": "Loop time",
+            "type": "timeseries"
+        },
+        {
+            "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus"
+            },
+            "fieldConfig": {
+                "defaults": {
+                    "unit": "volt"
+                },
+                "overrides": [
+                    
+                ]
+            },
+            "gridPos": {
+                "h": 8,
+                "w": 12,
+                "x": 12,
+                "y": 0
+            },
+            "id": 2,
+            "targets": [
+                {
+                    "datasource": {
+                        "type": "prometheus",
+                        "uid": "prometheus"
+                    },
+                    "expr": "robot_SystemStats_BatteryVoltage",
+                    "legendFormat": "battery",
+                    "refId": "A"
+                }
+            ],
+            "title": "Battery voltage",
+            "type": "timeseries"
+        },
+        {
+            "datasource": {
+                "type": "prometheus",
+                "uid": "prometheus"
+            },
+            "fieldConfig": {
+                "defaults": {
+                    "unit": "ms"
+                },
+                "overrides": [
+                    
+                ]
+            },
+            "gridPos": {
+                "h": 8,
+                "w": 12,
+                "x": 0,
+                "y": 8
+            },
+            "id": 3,
+            "targets": [
+                {
+                    "datasource": {
+                        "type": "prometheus",
+                        "uid": "prometheus"
+                    },
+                    "expr": "robot_RefreshTunablesMs",
+                    "legendFormat": "tunables",
+                    "refId": "A"
+                },
+                {
+                    "datasource": {
+                        "type": "prometheus",
+                        "uid": "prometheus"
+                    },
+                    "expr": "robot_RefreshDevicesMs",
+                    "legendFormat": "devices",
+                    "refId": "B"
+                },
+                {
+                    "datasource": {
+                        "type": "prometheus",
+                        "uid": "prometheus"
+                    },
+                    "expr": "robot_SchedulerMs",
+                    "legendFormat": "scheduler",
+                    "refId": "C"
+                }
+            ],
+            "title": "Time in each loop section",
+            "type": "timeseries"
+        },
+        {
+            "datasource": {
+                "type": "victoriametrics-logs-datasource",
+                "uid": "victorialogs"
+            },
+            "gridPos": {
+                "h": 12,
+                "w": 24,
+                "x": 0,
+                "y": 16
+            },
+            "id": 4,
+            "options": {
+                "showTime": true,
+                "sortOrder": "Descending",
+                "wrapLogMessage": true
+            },
+            "targets": [
+                {
+                    "datasource": {
+                        "type": "victoriametrics-logs-datasource",
+                        "uid": "victorialogs"
+                    },
+                    "expr": "service.name:robot",
+                    "queryType": "instant",
+                    "refId": "A"
+                }
+            ],
+            "title": "Robot logs",
+            "type": "logs"
+        }
+    ],
+    "refresh": "5s",
+    "schemaVersion": 41,
+    "tags": [
+        "robot"
+    ],
+    "time": {
+        "from": "now-15m",
+        "to": "now"
+    },
+    "title": "Robot overview",
+    "uid": "robot-overview"
+}

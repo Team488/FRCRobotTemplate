@@ -1,0 +1,175 @@
+// Gradle tasks for the telemetry stack in observability/. See observability/README.md.
+//
+// The robot's compute box has no internet, so images are downloaded on a laptop and copied over SSH.
+// This runs the system's ssh and scp rather than the org.hidetake.ssh plugin, which can't use ed25519 keys
+// or log in to current SSH servers with RSA keys.
+
+import java.security.MessageDigest
+
+import groovy.json.JsonOutput
+import groovy.json.JsonSlurper
+
+def stackDir = file('observability')
+def imageDir = layout.buildDirectory.dir('observability-images').get().asFile
+def remoteDir = 'observability'
+
+def platform = findProperty('observabilityPlatform') ?: 'linux/arm64'
+// Tagged by CPU type so a build for the box never replaces the one your laptop runs.
+def boxGrafanaImage = "xbot/robot-grafana:13.4.0-vl0.36.1-${platform.tokenize('/').last()}".toString()
+
+def boxUser = findProperty('observabilityUser') ?: 'xbot'
+def boxHost = findProperty('observabilityHost') ?: 'otel.local'
+def boxPort = (findProperty('observabilityPort') ?: '22').toString()
+def boxKey = findProperty('observabilityKey')
+def boxAddress = "${boxUser}@${boxHost}".toString()
+
+// With no key given, ssh uses its usual keys, agent and ~/.ssh/config. BatchMode makes it fail rather
+// than wait for a password nobody can type.
+def sshOptions = ['-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=accept-new', '-o', 'ConnectTimeout=10'] +
+        (boxKey ? ['-i', boxKey.toString()] : [])
+
+def run = { List<?> command, String input = null ->
+    def builder = new ProcessBuilder(command*.toString())
+    builder.environment().put('GRAFANA_IMAGE', boxGrafanaImage)
+    builder.redirectError(ProcessBuilder.Redirect.INHERIT)
+    def process = builder.start()
+    process.outputStream.withWriter('UTF-8') { writer -> writer.write(input ?: '') }
+    def output = process.inputStream.text
+    if (process.waitFor() != 0) {
+        throw new GradleException("${command.join(' ')} failed")
+    }
+    return output.trim()
+}
+
+// The script goes over stdin so that no platform's command line quoting gets a chance to change it.
+def onBox = { String script -> run(['ssh', '-p', boxPort] + sshOptions + [boxAddress, 'sh', '-es'], script + '\n') }
+
+def copyToBox = { File file, String folder ->
+    run(['scp', '-q', '-P', boxPort] + sshOptions + [file.absolutePath, "${boxAddress}:${folder}/"])
+}
+
+def docker = { List<?> args -> run(['docker'] + args) }
+
+def sha256 = { File file ->
+    MessageDigest.getInstance('SHA-256').digest(file.bytes).encodeHex().toString()
+}
+
+tasks.register('fetchObservabilityImages') {
+    group = 'observability'
+    description = 'Downloads and saves the container images for the compute box. Needs internet.'
+    doLast {
+        imageDir.deleteDir()
+        imageDir.mkdirs()
+        def images = docker(['compose', '-f', "${stackDir}/docker-compose.yml", 'config', '--images']).readLines()
+        def manifest = images.collect { image ->
+            println "Fetching ${image} for ${platform}"
+            if (image == boxGrafanaImage) {
+                docker(['build', '-q', '--provenance=false', '--platform', platform, '-t', image, "${stackDir}/grafana"])
+            } else {
+                docker(['pull', '-q', '--platform', platform, image])
+            }
+            def fileName = image.replaceAll('[^A-Za-z0-9._-]', '_') + '.tar'
+            docker(['save', '--platform', platform, '-o', "${imageDir}/${fileName}", image])
+            [image: image, file: fileName, id: docker(['image', 'inspect', '--format', '{{.Id}}', image])]
+        }
+        new File(imageDir, 'manifest.json').text = JsonOutput.prettyPrint(JsonOutput.toJson(manifest))
+    }
+}
+
+tasks.register('deployObservabilityImages') {
+    group = 'observability'
+    description = 'Copies fetched images to the compute box, skipping any it already has.'
+    doLast {
+        def manifestFile = new File(imageDir, 'manifest.json')
+        if (!manifestFile.exists()) {
+            throw new GradleException('Run ./gradlew fetchObservabilityImages while online first.')
+        }
+        def manifest = new JsonSlurper().parse(manifestFile)
+        onBox("mkdir -p ${remoteDir}/images")
+        manifest.each { entry ->
+            def marker = "${remoteDir}/images/${entry.file}.id"
+            def loaded = onBox("docker image inspect '${entry.image}' >/dev/null 2>&1 && cat '${marker}' || true")
+            if (loaded == entry.id) {
+                println "Up to date: ${entry.image}"
+            } else {
+                println "Copying ${entry.image}"
+                copyToBox(new File(imageDir, entry.file), "${remoteDir}/images")
+                onBox("""docker load -q -i '${remoteDir}/images/${entry.file}'
+                    rm '${remoteDir}/images/${entry.file}'
+                    echo '${entry.id}' > '${marker}'""")
+            }
+        }
+    }
+}
+
+tasks.register('deployObservability') {
+    group = 'observability'
+    description = 'Copies changed compose, config and dashboard files to the compute box and applies them.'
+    doLast {
+        def local = [:]
+        fileTree(stackDir) { exclude '.env', 'images/**' }.visit { details ->
+            if (!details.directory) {
+                local[details.relativePath.pathString] = details.file
+            }
+        }
+        def listing = onBox("""mkdir -p ${remoteDir}
+            cd ${remoteDir}
+            find . -type f ! -name .env ! -path './images/*' -exec sha256sum {} +""")
+        def remote = listing.readLines().collectEntries { line ->
+            def (hash, path) = line.split(/\s+/, 2)
+            [(path.substring(2)): hash]
+        }
+
+        def changed = local.findAll { path, file -> remote[path] != sha256(file) }
+        changed.each { path, file ->
+            println "Copying ${path}"
+            def slash = path.lastIndexOf('/')
+            def folder = slash < 0 ? remoteDir : "${remoteDir}/${path.substring(0, slash)}"
+            onBox("mkdir -p '${folder}'")
+            copyToBox(file, folder)
+        }
+        def removed = remote.keySet() - local.keySet()
+        removed.each { path ->
+            println "Removing ${path}"
+            onBox("rm '${remoteDir}/${path}'")
+        }
+
+        println onBox("""cd ${remoteDir}
+            echo 'GRAFANA_IMAGE=${boxGrafanaImage}' > .env
+            docker compose up -d --no-build --pull never 2>&1""")
+
+        // Compose doesn't notice edits to mounted files. Dashboards reload by themselves.
+        def touched = changed.keySet() + removed
+        def restart = []
+        if (touched.contains('otel-collector.yaml')) restart << 'otel-collector'
+        if (touched.contains('prometheus.yml')) restart << 'prometheus'
+        if (touched.any { it.startsWith('grafana/provisioning/') }) restart << 'grafana'
+        if (restart) {
+            println onBox("cd ${remoteDir} && docker compose restart ${restart.join(' ')} 2>&1")
+        }
+    }
+}
+
+tasks.register('exportDashboards') {
+    group = 'observability'
+    description = 'Saves the dashboards in Grafana\'s Robot folder into observability/grafana/dashboards.'
+    doLast {
+        def grafana = findProperty('grafanaUrl') ?: 'http://localhost:3000'
+        def get = { String path -> new JsonSlurper().parse(new URL(grafana + path), 'UTF-8') }
+        def dashboardDir = new File(stackDir, 'grafana/dashboards')
+        def existing = fileTree(dashboardDir) { include '*.json' }.files.collectEntries { file ->
+            [(new JsonSlurper().parse(file, 'UTF-8').uid): file]
+        }
+        get('/api/search?type=dash-db&limit=1000').findAll { it.folderTitle == 'Robot' }.each { found ->
+            def dashboard = get("/api/dashboards/uid/${found.uid}").dashboard
+            // Both are assigned by each Grafana's own database.
+            dashboard.remove('id')
+            dashboard.remove('version')
+            def slug = dashboard.title.toLowerCase().replaceAll('[^a-z0-9]+', '-').replaceAll('^-|-$', '')
+            def file = existing[found.uid] ?: new File(dashboardDir, "${slug}.json")
+            def json = JsonOutput.prettyPrint(JsonOutput.toJson(dashboard), true)
+            file.setText(json + '\n', 'UTF-8')
+            println "Exported ${dashboard.title} to ${file.name}"
+        }
+    }
+}

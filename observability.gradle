@@ -1,11 +1,23 @@
 // Gradle tasks for the telemetry stack in observability/. See observability/README.md.
 //
 // The robot's compute box has no internet, so images are downloaded on a laptop and copied over SSH.
-// This runs the system's ssh and scp rather than the org.hidetake.ssh plugin, which can't use ed25519 keys
-// or log in to current SSH servers with RSA keys.
+// SSH is done with a Java library so that password login works the same on every operating system. It is a
+// maintained fork of JSch; the copy inside the org.hidetake.ssh plugin can't log in to current SSH servers.
+// The box's address and password are in gradle.properties.
+
+buildscript {
+    repositories {
+        mavenCentral()
+    }
+    dependencies {
+        classpath 'com.github.mwiede:jsch:2.28.10'
+    }
+}
 
 import java.security.MessageDigest
 
+import com.jcraft.jsch.JSch
+import com.jcraft.jsch.Session
 import groovy.json.JsonOutput
 import groovy.json.JsonSlurper
 
@@ -17,23 +29,11 @@ def platform = findProperty('observabilityPlatform') ?: 'linux/arm64'
 // Tagged by CPU type so a build for the box never replaces the one your laptop runs.
 def boxGrafanaImage = "xbot/robot-grafana:13.4.0-vl0.36.1-${platform.tokenize('/').last()}".toString()
 
-def boxUser = findProperty('observabilityUser') ?: 'xbot'
-def boxHost = findProperty('observabilityHost') ?: 'otel.local'
-def boxPort = (findProperty('observabilityPort') ?: '22').toString()
-def boxKey = findProperty('observabilityKey')
-def boxAddress = "${boxUser}@${boxHost}".toString()
-
-// With no key given, ssh uses its usual keys, agent and ~/.ssh/config. BatchMode makes it fail rather
-// than wait for a password nobody can type.
-def sshOptions = ['-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=accept-new', '-o', 'ConnectTimeout=10'] +
-        (boxKey ? ['-i', boxKey.toString()] : [])
-
-def run = { List<?> command, String input = null ->
+def run = { List<?> command ->
     def builder = new ProcessBuilder(command*.toString())
     builder.environment().put('GRAFANA_IMAGE', boxGrafanaImage)
     builder.redirectError(ProcessBuilder.Redirect.INHERIT)
     def process = builder.start()
-    process.outputStream.withWriter('UTF-8') { writer -> writer.write(input ?: '') }
     def output = process.inputStream.text
     if (process.waitFor() != 0) {
         throw new GradleException("${command.join(' ')} failed")
@@ -41,14 +41,60 @@ def run = { List<?> command, String input = null ->
     return output.trim()
 }
 
-// The script goes over stdin so that no platform's command line quoting gets a chance to change it.
-def onBox = { String script -> run(['ssh', '-p', boxPort] + sshOptions + [boxAddress, 'sh', '-es'], script + '\n') }
+def docker = { List<?> args -> run(['docker'] + args) }
 
-def copyToBox = { File file, String folder ->
-    run(['scp', '-q', '-P', boxPort] + sshOptions + [file.absolutePath, "${boxAddress}:${folder}/"])
+def withBox = { Closure work ->
+    def setting = { String name ->
+        def value = findProperty(name)
+        if (!value) {
+            throw new GradleException("Set ${name} in gradle.properties or pass -P${name}=...")
+        }
+        return value.toString()
+    }
+    Session session = new JSch().getSession(setting('observabilityUser'), setting('observabilityHost'),
+            setting('observabilityPort') as int)
+    session.setPassword(setting('observabilityPassword'))
+    // Reinstalling the box changes its host key, which would otherwise stop every deploy.
+    session.setConfig('StrictHostKeyChecking', 'no')
+    session.connect(10000)
+    try {
+        work(session)
+    } finally {
+        session.disconnect()
+    }
 }
 
-def docker = { List<?> args -> run(['docker'] + args) }
+// The script goes over stdin, without the carriage returns a Windows checkout would add.
+def onBox = { Session session, String script ->
+    def channel = session.openChannel('exec')
+    channel.setCommand('sh -es')
+    channel.setInputStream(new ByteArrayInputStream((script.replace('\r', '') + '\n').getBytes('UTF-8')))
+    channel.setErrStream(System.err, true)
+    def remoteOutput = channel.getInputStream()
+    channel.connect()
+    try {
+        def output = remoteOutput.getText('UTF-8')
+        while (!channel.isClosed()) {
+            sleep 20
+        }
+        if (channel.getExitStatus() != 0) {
+            throw new GradleException("Command failed on the compute box:\n${script}")
+        }
+        return output.trim()
+    } finally {
+        channel.disconnect()
+    }
+}
+
+def copyToBox = { Session session, File file, String folder ->
+    def channel = session.openChannel('sftp')
+    channel.connect()
+    try {
+        file.withInputStream { stream -> channel.put(stream, "${folder}/${file.name}".toString()) }
+    } finally {
+        channel.disconnect()
+    }
+}
 
 def sha256 = { File file ->
     MessageDigest.getInstance('SHA-256').digest(file.bytes).encodeHex().toString()
@@ -85,18 +131,20 @@ tasks.register('deployObservabilityImages') {
             throw new GradleException('Run ./gradlew fetchObservabilityImages while online first.')
         }
         def manifest = new JsonSlurper().parse(manifestFile)
-        onBox("mkdir -p ${remoteDir}/images")
-        manifest.each { entry ->
-            def marker = "${remoteDir}/images/${entry.file}.id"
-            def loaded = onBox("docker image inspect '${entry.image}' >/dev/null 2>&1 && cat '${marker}' || true")
-            if (loaded == entry.id) {
-                println "Up to date: ${entry.image}"
-            } else {
-                println "Copying ${entry.image}"
-                copyToBox(new File(imageDir, entry.file), "${remoteDir}/images")
-                onBox("""docker load -q -i '${remoteDir}/images/${entry.file}'
-                    rm '${remoteDir}/images/${entry.file}'
-                    echo '${entry.id}' > '${marker}'""")
+        withBox { Session session ->
+            onBox(session, "mkdir -p ${remoteDir}/images")
+            manifest.each { entry ->
+                def marker = "${remoteDir}/images/${entry.file}.id"
+                def loaded = onBox(session, "docker image inspect '${entry.image}' >/dev/null 2>&1 && cat '${marker}' || true")
+                if (loaded == entry.id) {
+                    println "Up to date: ${entry.image}"
+                } else {
+                    println "Copying ${entry.image}"
+                    copyToBox(session, new File(imageDir, entry.file), "${remoteDir}/images")
+                    onBox(session, """docker load -q -i '${remoteDir}/images/${entry.file}'
+                        rm '${remoteDir}/images/${entry.file}'
+                        echo '${entry.id}' > '${marker}'""")
+                }
             }
         }
     }
@@ -112,40 +160,42 @@ tasks.register('deployObservability') {
                 local[details.relativePath.pathString] = details.file
             }
         }
-        def listing = onBox("""mkdir -p ${remoteDir}
-            cd ${remoteDir}
-            find . -type f ! -name .env ! -path './images/*' -exec sha256sum {} +""")
-        def remote = listing.readLines().collectEntries { line ->
-            def (hash, path) = line.split(/\s+/, 2)
-            [(path.substring(2)): hash]
-        }
+        withBox { Session session ->
+            def listing = onBox(session, """mkdir -p ${remoteDir}
+                cd ${remoteDir}
+                find . -type f ! -name .env ! -path './images/*' -exec sha256sum {} +""")
+            def remote = listing.readLines().collectEntries { line ->
+                def (hash, path) = line.split(/\s+/, 2)
+                [(path.substring(2)): hash]
+            }
 
-        def changed = local.findAll { path, file -> remote[path] != sha256(file) }
-        changed.each { path, file ->
-            println "Copying ${path}"
-            def slash = path.lastIndexOf('/')
-            def folder = slash < 0 ? remoteDir : "${remoteDir}/${path.substring(0, slash)}"
-            onBox("mkdir -p '${folder}'")
-            copyToBox(file, folder)
-        }
-        def removed = remote.keySet() - local.keySet()
-        removed.each { path ->
-            println "Removing ${path}"
-            onBox("rm '${remoteDir}/${path}'")
-        }
+            def changed = local.findAll { path, file -> remote[path] != sha256(file) }
+            changed.each { path, file ->
+                println "Copying ${path}"
+                def slash = path.lastIndexOf('/')
+                def folder = slash < 0 ? remoteDir : "${remoteDir}/${path.substring(0, slash)}"
+                onBox(session, "mkdir -p '${folder}'")
+                copyToBox(session, file, folder)
+            }
+            def removed = remote.keySet() - local.keySet()
+            removed.each { path ->
+                println "Removing ${path}"
+                onBox(session, "rm '${remoteDir}/${path}'")
+            }
 
-        println onBox("""cd ${remoteDir}
-            echo 'GRAFANA_IMAGE=${boxGrafanaImage}' > .env
-            docker compose up -d --no-build --pull never 2>&1""")
+            println onBox(session, """cd ${remoteDir}
+                echo 'GRAFANA_IMAGE=${boxGrafanaImage}' > .env
+                docker compose up -d --no-build --pull never 2>&1""")
 
-        // Compose doesn't notice edits to mounted files. Dashboards reload by themselves.
-        def touched = changed.keySet() + removed
-        def restart = []
-        if (touched.contains('otel-collector.yaml')) restart << 'otel-collector'
-        if (touched.contains('prometheus.yml')) restart << 'prometheus'
-        if (touched.any { it.startsWith('grafana/provisioning/') }) restart << 'grafana'
-        if (restart) {
-            println onBox("cd ${remoteDir} && docker compose restart ${restart.join(' ')} 2>&1")
+            // Compose doesn't notice edits to mounted files. Dashboards reload by themselves.
+            def touched = changed.keySet() + removed
+            def restart = []
+            if (touched.contains('otel-collector.yaml')) restart << 'otel-collector'
+            if (touched.contains('prometheus.yml')) restart << 'prometheus'
+            if (touched.any { it.startsWith('grafana/provisioning/') }) restart << 'grafana'
+            if (restart) {
+                println onBox(session, "cd ${remoteDir} && docker compose restart ${restart.join(' ')} 2>&1")
+            }
         }
     }
 }

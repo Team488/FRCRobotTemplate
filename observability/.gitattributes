@@ -1,0 +1,2 @@
+# Keep the same bytes on every laptop, so deploys only copy files that really changed.
+* text=auto eol=lf

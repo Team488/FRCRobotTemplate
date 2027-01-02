@@ -20,10 +20,10 @@ you add `-v`.
 The box needs no internet once it is set up. One time only, on the box:
 
 - Install Docker Engine 28 or later with the compose plugin, and let your user run `docker` without `sudo`.
-- Add your SSH public key to `~/.ssh/authorized_keys`. If the key has a passphrase, load it into `ssh-agent`.
+- Enable SSH password login, and set the user and password to match `gradle.properties`.
 - Give it the name `otel.local`, or set the `OtelEndpoint` robot Preference to its address.
 
-The tasks use your system's `ssh` and `scp`. Then, from the project root:
+Then, from the project root:
 
 | When | Command | Needs |
 |---|---|---|
@@ -33,9 +33,11 @@ The tasks use your system's `ssh` and `scp`. Then, from the project root:
 
 Only images and files that differ from what is on the box are copied. A changed image is copied whole.
 
-Options, passed as `-Pname=value`: `observabilityHost` (`otel.local`), `observabilityUser` (`xbot`),
-`observabilityPort` (`22`), `observabilityKey` (whatever `ssh` would use), and `observabilityPlatform`
-(`linux/arm64`; use `linux/amd64` for an x86 box).
+The box's `observabilityHost`, `observabilityPort`, `observabilityUser`, `observabilityPassword` and
+`observabilityPlatform` (`linux/arm64`; use `linux/amd64` for an x86 box) are set in `gradle.properties`.
+Override one for a single run with `-Pname=value`.
+
+The password is checked into git on purpose, so don't reuse one that protects anything else.
 
 ## Dashboards
 

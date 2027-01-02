@@ -1,0 +1,11 @@
+apiVersion: 1
+providers:
+  - name: robot
+    folder: Robot
+    type: file
+    # Lets you save experiments in the UI. Run `./gradlew exportDashboards` to keep them:
+    # the files in git win the next time they change.
+    allowUiUpdates: true
+    updateIntervalSeconds: 10
+    options:
+      path: /var/lib/grafana-dashboards

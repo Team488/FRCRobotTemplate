@@ -1,0 +1,38 @@
+receivers:
+  otlp:
+    protocols:
+      grpc:
+        endpoint: 0.0.0.0:4317
+      http:
+        endpoint: 0.0.0.0:4318
+
+processors:
+  memory_limiter:
+    check_interval: 1s
+    limit_mib: 200
+    spike_limit_mib: 40
+
+exporters:
+  otlp_http/logs:
+    logs_endpoint: http://victoria-logs:9428/insert/opentelemetry/v1/logs
+    sending_queue:
+      batch:
+        flush_timeout: 1s
+    headers:
+      VL-Stream-Fields: service.name,robot.mode,team.number
+  otlp_http/metrics:
+    endpoint: http://prometheus:9090/api/v1/otlp
+    sending_queue:
+      batch:
+        flush_timeout: 1s
+
+service:
+  pipelines:
+    logs:
+      receivers: [otlp]
+      processors: [memory_limiter]
+      exporters: [otlp_http/logs]
+    metrics:
+      receivers: [otlp]
+      processors: [memory_limiter]
+      exporters: [otlp_http/metrics]

@@ -1,0 +1,9 @@
+# Metrics arrive over OTLP, so there is nothing to scrape.
+otlp:
+  # Makes these usable as labels on every metric.
+  promote_resource_attributes:
+    - team.number
+    - robot.mode
+storage:
+  tsdb:
+    out_of_order_time_window: 10m

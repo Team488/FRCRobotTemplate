@@ -1,0 +1,229 @@
+// Gradle tasks for the telemetry stack in observability/. See observability/README.md.
+//
+// The robot's compute box has no internet, so images are downloaded on a laptop and copied over SSH.
+// SSH is done with a Java library so that password login works the same on every operating system. It is a
+// maintained fork of JSch; the copy inside the org.hidetake.ssh plugin can't log in to current SSH servers.
+// The box's address and password are in gradle.properties.
+
+buildscript {
+    repositories {
+        mavenCentral()
+    }
+    dependencies {
+        classpath 'com.github.mwiede:jsch:2.28.10'
+    }
+}
+
+import java.security.MessageDigest
+
+import com.jcraft.jsch.JSch
+import com.jcraft.jsch.Session
+import groovy.json.JsonOutput
+import groovy.json.JsonSlurper
+
+def stackDir = file('observability')
+def imageDir = layout.buildDirectory.dir('observability-images').get().asFile
+def remoteDir = 'observability'
+
+def platform = findProperty('observabilityPlatform') ?: 'linux/arm64'
+// Tagged by CPU type so a build for the box never replaces the one your laptop runs.
+def boxGrafanaImage = "xbot/robot-grafana:13.4.0-vl0.36.1-${platform.tokenize('/').last()}".toString()
+
+def run = { List<?> command ->
+    def builder = new ProcessBuilder(command*.toString())
+    builder.environment().put('GRAFANA_IMAGE', boxGrafanaImage)
+    builder.redirectError(ProcessBuilder.Redirect.INHERIT)
+    def process = builder.start()
+    def output = process.inputStream.text
+    if (process.waitFor() != 0) {
+        throw new GradleException("${command.join(' ')} failed")
+    }
+    return output.trim()
+}
+
+def docker = { List<?> args -> run(['docker'] + args) }
+
+def withBox = { Closure work ->
+    def setting = { String name ->
+        def value = findProperty(name)
+        if (!value) {
+            throw new GradleException("Set ${name} in gradle.properties or pass -P${name}=...")
+        }
+        return value.toString()
+    }
+    Session session = new JSch().getSession(setting('observabilityUser'), setting('observabilityHost'),
+            setting('observabilityPort') as int)
+    session.setPassword(setting('observabilityPassword'))
+    // Reinstalling the box changes its host key, which would otherwise stop every deploy.
+    session.setConfig('StrictHostKeyChecking', 'no')
+    session.connect(10000)
+    try {
+        work(session)
+    } finally {
+        session.disconnect()
+    }
+}
+
+// The Orange Pi image leaves its user out of the docker group, but gives it passwordless sudo.
+def dockerWithSudo = 'docker() { if [ -w /var/run/docker.sock ]; then command docker "$@"; ' +
+        'else sudo -n docker "$@"; fi; }\n'
+
+// The script goes over stdin, without the carriage returns a Windows checkout would add.
+def onBox = { Session session, String script ->
+    def channel = session.openChannel('exec')
+    channel.setCommand('sh -es')
+    channel.setInputStream(new ByteArrayInputStream((dockerWithSudo + script.replace('\r', '') + '\n').getBytes('UTF-8')))
+    channel.setErrStream(System.err, true)
+    def remoteOutput = channel.getInputStream()
+    channel.connect()
+    try {
+        def output = remoteOutput.getText('UTF-8')
+        while (!channel.isClosed()) {
+            sleep 20
+        }
+        if (channel.getExitStatus() != 0) {
+            throw new GradleException("Command failed on the compute box:\n${script}")
+        }
+        return output.trim()
+    } finally {
+        channel.disconnect()
+    }
+}
+
+def copyToBox = { Session session, File file, String folder ->
+    def channel = session.openChannel('sftp')
+    channel.connect()
+    try {
+        file.withInputStream { stream -> channel.put(stream, "${folder}/${file.name}".toString()) }
+    } finally {
+        channel.disconnect()
+    }
+}
+
+def sha256 = { File file ->
+    MessageDigest.getInstance('SHA-256').digest(file.bytes).encodeHex().toString()
+}
+
+tasks.register('fetchObservabilityImages') {
+    group = 'observability'
+    description = 'Downloads and saves the container images for the compute box. Needs internet.'
+    doLast {
+        imageDir.deleteDir()
+        imageDir.mkdirs()
+        def images = docker(['compose', '-f', "${stackDir}/docker-compose.yml", 'config', '--images']).readLines()
+        def manifest = images.collect { image ->
+            println "Fetching ${image} for ${platform}"
+            if (image == boxGrafanaImage) {
+                docker(['build', '-q', '--provenance=false', '--platform', platform, '-t', image, "${stackDir}/grafana"])
+            } else {
+                docker(['pull', '-q', '--platform', platform, image])
+            }
+            def fileName = image.replaceAll('[^A-Za-z0-9._-]', '_') + '.tar'
+            docker(['save', '--platform', platform, '-o', "${imageDir}/${fileName}", image])
+            [image: image, file: fileName, id: docker(['image', 'inspect', '--format', '{{.Id}}', image])]
+        }
+        new File(imageDir, 'manifest.json').text = JsonOutput.prettyPrint(JsonOutput.toJson(manifest))
+    }
+}
+
+tasks.register('deployObservabilityImages') {
+    group = 'observability'
+    description = 'Copies fetched images to the compute box, skipping any it already has.'
+    doLast {
+        def manifestFile = new File(imageDir, 'manifest.json')
+        if (!manifestFile.exists()) {
+            throw new GradleException('Run ./gradlew fetchObservabilityImages while online first.')
+        }
+        def manifest = new JsonSlurper().parse(manifestFile)
+        withBox { Session session ->
+            onBox(session, "mkdir -p ${remoteDir}/images")
+            manifest.each { entry ->
+                def marker = "${remoteDir}/images/${entry.file}.id"
+                def loaded = onBox(session, "docker image inspect '${entry.image}' >/dev/null 2>&1 && cat '${marker}' || true")
+                if (loaded == entry.id) {
+                    println "Up to date: ${entry.image}"
+                } else {
+                    println "Copying ${entry.image}"
+                    copyToBox(session, new File(imageDir, entry.file), "${remoteDir}/images")
+                    onBox(session, """docker load -q -i '${remoteDir}/images/${entry.file}'
+                        rm '${remoteDir}/images/${entry.file}'
+                        echo '${entry.id}' > '${marker}'""")
+                }
+            }
+        }
+    }
+}
+
+tasks.register('deployObservability') {
+    group = 'observability'
+    description = 'Copies changed compose, config and dashboard files to the compute box and applies them.'
+    doLast {
+        def local = [:]
+        fileTree(stackDir) { exclude '.env', 'images/**' }.visit { details ->
+            if (!details.directory) {
+                local[details.relativePath.pathString] = details.file
+            }
+        }
+        withBox { Session session ->
+            def listing = onBox(session, """mkdir -p ${remoteDir}
+                cd ${remoteDir}
+                find . -type f ! -name .env ! -path './images/*' -exec sha256sum {} +""")
+            def remote = listing.readLines().collectEntries { line ->
+                def (hash, path) = line.split(/\s+/, 2)
+                [(path.substring(2)): hash]
+            }
+
+            def changed = local.findAll { path, file -> remote[path] != sha256(file) }
+            changed.each { path, file ->
+                println "Copying ${path}"
+                def slash = path.lastIndexOf('/')
+                def folder = slash < 0 ? remoteDir : "${remoteDir}/${path.substring(0, slash)}"
+                onBox(session, "mkdir -p '${folder}'")
+                copyToBox(session, file, folder)
+            }
+            def removed = remote.keySet() - local.keySet()
+            removed.each { path ->
+                println "Removing ${path}"
+                onBox(session, "rm '${remoteDir}/${path}'")
+            }
+
+            println onBox(session, """cd ${remoteDir}
+                printf '%s\\n' 'GRAFANA_IMAGE=${boxGrafanaImage}' 'OBSERVABILITY_CPUS=${findProperty('observabilityCpus') ?: ''}' > .env
+                docker compose up -d --no-build --pull never 2>&1""")
+
+            // Compose doesn't notice edits to mounted files. Dashboards reload by themselves.
+            def touched = changed.keySet() + removed
+            def restart = []
+            if (touched.contains('otel-collector.yaml')) restart << 'otel-collector'
+            if (touched.contains('prometheus.yml')) restart << 'prometheus'
+            if (touched.any { it.startsWith('grafana/provisioning/') }) restart << 'grafana'
+            if (restart) {
+                println onBox(session, "cd ${remoteDir} && docker compose restart ${restart.join(' ')} 2>&1")
+            }
+        }
+    }
+}
+
+tasks.register('exportDashboards') {
+    group = 'observability'
+    description = 'Saves the dashboards in Grafana\'s Robot folder into observability/grafana/dashboards.'
+    doLast {
+        def grafana = findProperty('grafanaUrl') ?: 'http://localhost:3000'
+        def get = { String path -> new JsonSlurper().parse(new URL(grafana + path), 'UTF-8') }
+        def dashboardDir = new File(stackDir, 'grafana/dashboards')
+        def existing = fileTree(dashboardDir) { include '*.json' }.files.collectEntries { file ->
+            [(new JsonSlurper().parse(file, 'UTF-8').uid): file]
+        }
+        get('/api/search?type=dash-db&limit=1000').findAll { it.folderTitle == 'Robot' }.each { found ->
+            def dashboard = get("/api/dashboards/uid/${found.uid}").dashboard
+            // Both are assigned by each Grafana's own database.
+            dashboard.remove('id')
+            dashboard.remove('version')
+            def slug = dashboard.title.toLowerCase().replaceAll('[^a-z0-9]+', '-').replaceAll('^-|-$', '')
+            def file = existing[found.uid] ?: new File(dashboardDir, "${slug}.json")
+            def json = JsonOutput.prettyPrint(JsonOutput.toJson(dashboard), true)
+            file.setText(json + '\n', 'UTF-8')
+            println "Exported ${dashboard.title} to ${file.name}"
+        }
+    }
+}

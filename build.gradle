@@ -127,6 +127,17 @@ dependencies {
     implementation 'org.apache.logging.log4j:log4j-api:2.25.6'
     implementation 'org.apache.logging.log4j:log4j-core:2.25.6'
 
+    // OpenTelemetry, used by SeriouslyCommonLib. Keep these versions in step with its build.gradle:
+    // the BOM version must match the one the Log4j appender was built against.
+    implementation platform('io.opentelemetry:opentelemetry-bom:1.68.0')
+    implementation 'io.opentelemetry:opentelemetry-api'
+    implementation 'io.opentelemetry:opentelemetry-sdk'
+    implementation('io.opentelemetry:opentelemetry-exporter-otlp') {
+        exclude group: 'io.opentelemetry', module: 'opentelemetry-exporter-sender-okhttp'
+    }
+    implementation 'io.opentelemetry:opentelemetry-exporter-sender-jdk'
+    implementation 'io.opentelemetry.instrumentation:opentelemetry-log4j-appender-2.17:2.34.0-alpha'
+
     implementation 'com.google.dagger:dagger:2.44.2'
     annotationProcessor 'com.google.dagger:dagger-compiler:2.44.2'
     testAnnotationProcessor 'com.google.dagger:dagger-compiler:2.44.2'
@@ -253,3 +264,6 @@ jacocoTestReport {
 
 // always generate the coverage report after the tests run
 test.finalizedBy { jacocoTestReport }
+
+// Telemetry stack: fetch, deploy to the robot's compute box, and export dashboards.
+apply from: 'observability.gradle'

@@ -15,6 +15,11 @@ configured to use. Run `git config core.hooksPath githooks` once per clone so a 
 commit gets caught (and fixed in your working tree for you to review) before it lands. Install the
 recommended `redhat.java` VS Code extension if prompted, for format-on-save.
 
+## Telemetry
+
+Robot logs and metrics can be viewed in Grafana, on your laptop or from a computer on the robot. This is optional.
+See [observability/README.md](observability/README.md).
+
 ## Electrical report and web tool
 
 `./gradlew electricalReport` lists every CAN device, I/O channel and power connection in a robot's
